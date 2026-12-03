@@ -379,6 +379,9 @@ void TermVectorsReader::readTermVector(const String& field, int64_t tvfPointer, 
     if (numTerms == 0) {
         return;
     }
+    if (numTerms < 0) {
+        boost::throw_exception(CorruptIndexException(L"Invalid number of terms in term vector"));
+    }
 
     bool storePositions;
     bool storeOffsets;
@@ -413,6 +416,9 @@ void TermVectorsReader::readTermVector(const String& field, int64_t tvfPointer, 
     for (int32_t i = 0; i < numTerms; ++i) {
         start = tvf->readVInt();
         deltaLength = tvf->readVInt();
+        if (start < 0 || deltaLength < 0 || start > INT_MAX - deltaLength) {
+            boost::throw_exception(CorruptIndexException(L"Invalid term offset in term vector"));
+        }
         totalLength = start + deltaLength;
 
         String term;
@@ -433,6 +439,9 @@ void TermVectorsReader::readTermVector(const String& field, int64_t tvfPointer, 
             term = StringUtils::toUnicode(byteBuffer.get(), totalLength);
         }
         int32_t freq = tvf->readVInt();
+        if (freq < 0) {
+            boost::throw_exception(CorruptIndexException(L"Invalid term frequency in term vector"));
+        }
         Collection<int32_t> positions;
         if (storePositions) { // read in the positions
             // does the mapper even care about positions?
