@@ -410,10 +410,18 @@ void TermVectorsReader::readTermVector(const String& field, int64_t tvfPointer, 
         byteBuffer = ByteArray::newInstance(20);
     }
 
+    int32_t prevLength = 0;
     for (int32_t i = 0; i < numTerms; ++i) {
         start = tvf->readVInt();
         deltaLength = tvf->readVInt();
         totalLength = start + deltaLength;
+        // start is the prefix shared with the previous term and the suffix is read from
+        // the file: reject values that would size the term buffer from attacker data.
+        if (start < 0 || deltaLength < 0 || start > prevLength ||
+            deltaLength > tvf->length() - tvf->getFilePointer()) {
+            boost::throw_exception(CorruptIndexException(L"term vector start/length out of range"));
+        }
+        prevLength = totalLength;
 
         String term;
 
