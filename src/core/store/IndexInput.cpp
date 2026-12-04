@@ -69,6 +69,9 @@ String IndexInput::readString() {
         return readModifiedUTF8String();
     }
     int32_t length = readVInt();
+    if (length < 0) {
+        boost::throw_exception(CorruptIndexException(L"Invalid string length"));
+    }
     ByteArray bytes(ByteArray::newInstance(length));
     readBytes(bytes.get(), 0, length);
     return StringUtils::toUnicode(bytes.get(), length);
@@ -76,6 +79,9 @@ String IndexInput::readString() {
 
 String IndexInput::readModifiedUTF8String() {
     int32_t length = readVInt();
+    if (length < 0) {
+        boost::throw_exception(CorruptIndexException(L"Invalid string length"));
+    }
     CharArray chars(CharArray::newInstance(length));
     return String(chars.get(), readChars(chars.get(), 0, length));
 }

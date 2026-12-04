@@ -147,6 +147,9 @@ void MultiLevelSkipListReader::loadSkipLevels() {
     for (int32_t i = numberOfSkipLevels - 1; i > 0; --i) {
         // the length of the current level
         int64_t length = skipStream[0]->readVLong();
+        if (length < 0 || length > INT_MAX) {
+            boost::throw_exception(CorruptIndexException(L"Invalid skip level length"));
+        }
 
         // the start pointer of the current level
         skipPointer[i] = skipStream[0]->getFilePointer();
@@ -199,10 +202,16 @@ int64_t SkipBuffer::length() {
 }
 
 uint8_t SkipBuffer::readByte() {
+    if (pos < 0 || pos >= data.size()) {
+        boost::throw_exception(CorruptIndexException(L"Skip buffer read out of range"));
+    }
     return data[pos++];
 }
 
 void SkipBuffer::readBytes(uint8_t* b, int32_t offset, int32_t length) {
+    if (pos < 0 || length < 0 || length > data.size() - pos) {
+        boost::throw_exception(CorruptIndexException(L"Skip buffer read out of range"));
+    }
     MiscUtils::arrayCopy(data.get(), pos, b, offset, length);
     pos += length;
 }
