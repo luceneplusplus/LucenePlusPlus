@@ -8,6 +8,7 @@
 #define _SEGMENTREADER_H
 
 #include "CloseableThreadLocal.h"
+#include <atomic>
 
 namespace Lucene {
 
@@ -40,6 +41,8 @@ public:
     int32_t termsIndexDivisor;
 
     TermInfosReaderPtr tis;
+    /// Set once tis is assigned; tis does not change again until the core closes.
+    std::atomic<bool> tisLoaded{false};
     FieldsReaderPtr fieldsReaderOrig;
     TermVectorsReaderPtr termVectorsReaderOrig;
     CompoundFileReaderPtr cfsReader;

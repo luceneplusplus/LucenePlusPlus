@@ -8,6 +8,8 @@
 #define CLOSEABLETHREADLOCAL_H
 
 #include "LuceneThread.h"
+#include <boost/thread/locks.hpp>
+#include <boost/thread/shared_mutex.hpp>
 
 namespace Lucene {
 
@@ -23,31 +25,38 @@ public:
     }
 
 public:
+    // Looked up for every term a search reads, from many threads at once: lookups share the lock,
+    // only adding or removing a thread's entry takes it exclusively.
     localDataPtr get() {
-        SyncLock syncLock(this);
-        typename MapLocalData::iterator local = localData.find(LuceneThread::currentId());
-        if (local != localData.end()) {
-            return local->second;
+        int64_t id = LuceneThread::currentId();
+        {
+            boost::shared_lock<boost::shared_mutex> lock(mapLock);
+            typename MapLocalData::iterator local = localData.find(id);
+            if (local != localData.end()) {
+                return local->second;
+            }
         }
         localDataPtr initial(initialValue());
         if (initial) {
-            localData.put(LuceneThread::currentId(), initial);
+            boost::unique_lock<boost::shared_mutex> lock(mapLock);
+            localData.put(id, initial);
         }
         return initial;
     }
 
     void set(const localDataPtr& data) {
-        SyncLock syncLock(this);
+        boost::unique_lock<boost::shared_mutex> lock(mapLock);
         localData.put(LuceneThread::currentId(), data);
     }
 
     void close() {
-        SyncLock syncLock(this);
+        boost::unique_lock<boost::shared_mutex> lock(mapLock);
         localData.remove(LuceneThread::currentId());
     }
 
 protected:
     MapLocalData localData;
+    boost::shared_mutex mapLock;
 
     virtual localDataPtr initialValue() {
         return localDataPtr(); // override
