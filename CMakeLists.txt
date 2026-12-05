@@ -69,6 +69,9 @@ add_definitions(-DWIN32_LEAN_AND_MEAN)
 
 # Disable the min/max macros that conflict with std::min/std::max
 add_definitions(-DNOMINMAX)
+
+# compile the files of each project in parallel
+add_compile_options(/MP)
 endif()
 
 if(NOT WIN32 AND NOT CMAKE_SYSTEM MATCHES "SunOS-5*.")
