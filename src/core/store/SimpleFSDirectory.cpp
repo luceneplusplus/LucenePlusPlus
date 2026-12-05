@@ -15,6 +15,16 @@
 
 namespace Lucene {
 
+// One file stream can only read at one position at a time. Instead of making the clones of an
+// input take turns on a single stream, each file keeps a few streams and a read borrows a free one,
+// opening another only when all are in use.
+struct InputFile::Stream {
+    Stream(const String& path) : file(path, std::ios::binary | std::ios::in), position(0) {
+    }
+    boost::filesystem::ifstream file;
+    int64_t position;
+};
+
 SimpleFSDirectory::SimpleFSDirectory(const String& path, const LockFactoryPtr& lockFactory) : FSDirectory(path, lockFactory) {
 }
 
@@ -38,56 +48,72 @@ IndexInputPtr SimpleFSDirectory::openInput(const String& name, int32_t bufferSiz
 const int32_t InputFile::FILE_EOF = FileReader::FILE_EOF;
 const int32_t InputFile::FILE_ERROR = FileReader::FILE_ERROR;
 
-InputFile::InputFile(const String& path) {
-    file = newInstance<boost::filesystem::ifstream>(path, std::ios::binary | std::ios::in);
-    if (!file->is_open()) {
+InputFile::InputFile(const String& path) : path(path), closed(false) {
+    Stream* stream = new Stream(path);
+    if (!stream->file.is_open()) {
+        delete stream;
         boost::throw_exception(FileNotFoundException(path));
     }
-    position = 0;
+    streams[0] = stream;
+    for (int32_t i = 1; i < MAX_STREAMS; ++i) {
+        streams[i] = NULL;
+    }
     length = FileUtils::fileLength(path);
 }
 
 InputFile::~InputFile() {
-}
-
-void InputFile::setPosition(int64_t position) {
-    this->position = position;
-    file->seekg((std::streamoff)position);
-    if (!file->good()) {
-        boost::throw_exception(IOException());
-    }
-}
-
-int64_t InputFile::getPosition() {
-    return position;
+    close();
 }
 
 int64_t InputFile::getLength() {
     return length;
 }
 
-int32_t InputFile::read(uint8_t* b, int32_t offset, int32_t length) {
-    try {
-        if (file->eof()) {
-            return FILE_EOF;
-        }
-        file->read((char*)b + offset, length);
-        int32_t readCount = file->gcount();
-        position += readCount;
-        return readCount;
-    } catch (...) {
-        return FILE_ERROR;
+int32_t InputFile::read(uint8_t* b, int32_t offset, int32_t length, int64_t position) {
+    Stream* stream = NULL;
+    for (int32_t i = 0; i < MAX_STREAMS && !stream; ++i) {
+        stream = streams[i].exchange(NULL);
     }
+    if (!stream) {
+        stream = new Stream(path);
+    }
+
+    int32_t result = FILE_ERROR;
+    if (stream->file.is_open()) {
+        stream->file.clear();
+        if (stream->position != position) {
+            stream->file.seekg((std::streamoff)position);
+        }
+        stream->file.read((char*)b + offset, length);
+        int32_t readCount = (int32_t)stream->file.gcount();
+        stream->position = readCount > 0 ? position + readCount : -1;
+        if (readCount > 0) {
+            result = readCount;
+        } else if (stream->file.eof()) {
+            result = FILE_EOF;
+        }
+    }
+
+    // put the stream back, or delete it if every slot is taken or the file was closed meanwhile
+    for (int32_t i = 0; i < MAX_STREAMS && stream && !closed; ++i) {
+        Stream* empty = NULL;
+        if (streams[i].compare_exchange_strong(empty, stream)) {
+            stream = closed ? streams[i].exchange(NULL) : NULL;
+        }
+    }
+    delete stream;
+    return result;
 }
 
 void InputFile::close() {
-    if (file->is_open()) {
-        file->close();
+    closed = true;
+    for (int32_t i = 0; i < MAX_STREAMS; ++i) {
+        delete streams[i].exchange(NULL);
     }
 }
 
 bool InputFile::isValid() {
-    return (file && file->is_open() && file->good());
+    return !closed;
 }
 
 SimpleFSIndexInput::SimpleFSIndexInput() {
@@ -106,21 +132,19 @@ SimpleFSIndexInput::~SimpleFSIndexInput() {
 }
 
 void SimpleFSIndexInput::readInternal(uint8_t* b, int32_t offset, int32_t length) {
-    SyncLock fileLock(file);
-
+    // No lock: clones share the file, but each read passes its own position.
     int64_t position = getFilePointer();
-    if (position != file->getPosition()) {
-        file->setPosition(position);
-    }
-
     int32_t total = 0;
 
     while (total < length) {
         int32_t readLength = total + chunkSize > length ? length - total : chunkSize;
 
-        int32_t i = file->read(b, offset + total, readLength);
+        int32_t i = file->read(b, offset + total, readLength, position + total);
         if (i == InputFile::FILE_EOF) {
             boost::throw_exception(IOException(L"Read past EOF"));
+        }
+        if (i == InputFile::FILE_ERROR) {
+            boost::throw_exception(IOException(L"Read failed: " + path));
         }
         total += i;
     }
