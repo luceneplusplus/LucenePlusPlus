@@ -9,6 +9,7 @@
 
 #include "BufferedIndexInput.h"
 #include "BufferedIndexOutput.h"
+#include <atomic>
 
 namespace Lucene {
 
@@ -24,15 +25,18 @@ public:
     static const int32_t FILE_ERROR;
 
 protected:
-    ifstreamPtr file;
-    int64_t position;
+    struct Stream;
+    static const int32_t MAX_STREAMS = 32;
+    String path;
+    std::atomic<Stream*> streams[MAX_STREAMS];
+    std::atomic<bool> closed;
     int64_t length;
 
 public:
-    void setPosition(int64_t position);
-    int64_t getPosition();
     int64_t getLength();
-    int32_t read(uint8_t* b, int32_t offset, int32_t length);
+    /// Reads at the given position. There is no shared file position, so clones of one input
+    /// can read the file from many threads at once without a lock.
+    int32_t read(uint8_t* b, int32_t offset, int32_t length, int64_t position);
     void close();
     bool isValid();
 };
