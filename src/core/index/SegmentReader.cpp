@@ -760,6 +760,7 @@ CoreReaders::CoreReaders(const SegmentReaderPtr& origInstance, const DirectoryPt
             tisNoIndex = reader;
         } else {
             tis = reader;
+            tisLoaded.store(true, std::memory_order_release);
         }
 
         // make sure that all index files have been read or are kept open so that if an index
@@ -808,6 +809,11 @@ DirectoryPtr CoreReaders::getCFSReader() {
 }
 
 TermInfosReaderPtr CoreReaders::getTermsReader() {
+    // Called for every term a query looks up: once tis is set it is read without the object lock,
+    // which serialized concurrent searches on a shared reader.
+    if (tisLoaded.load(std::memory_order_acquire)) {
+        return tis;
+    }
     SyncLock syncLock(this);
     return tis ? tis : tisNoIndex;
 }
@@ -834,6 +840,7 @@ void CoreReaders::loadTermsIndex(const SegmentInfoPtr& si, int32_t termsIndexDiv
         }
 
         tis = newLucene<TermInfosReader>(dir0, segment, fieldInfos, readBufferSize, termsIndexDivisor);
+        tisLoaded.store(true, std::memory_order_release);
     }
 }
 
@@ -843,6 +850,7 @@ void CoreReaders::decRef() {
         // close everything, nothing is shared anymore with other readers
         if (tis) {
             tis->close();
+            tisLoaded.store(false, std::memory_order_release);
             tis.reset(); // null so if an app hangs on to us we still free most ram
         }
         if (tisNoIndex) {
