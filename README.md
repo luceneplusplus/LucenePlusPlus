@@ -1,7 +1,7 @@
 Lucene++
 ==========
 
-Welcome to lucene++ version **3.0.9**.
+Welcome to lucene++ version **3.0.10**.
 
 Lucene++ is a C++ port of the popular Java [Lucene](http://lucene.apache.org/)
 library, a high-performance, full-featured text search engine.
